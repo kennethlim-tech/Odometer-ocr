@@ -1,0 +1,5 @@
+gradio
+paddlepaddle
+paddleocr
+opencv-python-headless
+numpy
