@@ -1,4 +1,5 @@
-gradio
+streamlit
+streamlit-paste-button
 paddlepaddle
 paddleocr
 opencv-python-headless
