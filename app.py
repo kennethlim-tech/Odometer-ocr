@@ -6,18 +6,26 @@ import re
 import cv2
 import logging
 import numpy as np
-import gradio as gr
+import streamlit as st
+from PIL import Image
 from paddleocr import PaddleOCR
+from streamlit_paste_button import paste_image_button
 
 logging.getLogger("ppocr").setLevel(logging.ERROR)
 
-ocr = PaddleOCR(
-    use_doc_orientation_classify=False,
-    use_doc_unwarping=False,
-    use_textline_orientation=False,
-    lang='en',
-    enable_mkldnn=False
-)
+st.set_page_config(page_title="Odometer OCR Reader", layout="centered")
+
+@st.cache_resource
+def load_ocr_model():
+    return PaddleOCR(
+        use_doc_orientation_classify=False,
+        use_doc_unwarping=False,
+        use_textline_orientation=False,
+        lang='en',
+        enable_mkldnn=False
+    )
+
+ocr = load_ocr_model()
 
 def preprocess_odometer(img_bgr):
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
@@ -91,50 +99,39 @@ def extract_target_odometer(results):
 
     return detections[0]['digits'] if detections else "Tidak terbaca"
 
-def predict_odometer(image_rgb):
-    if image_rgb is None:
-        return "Silakan unggah atau paste gambar terlebih dahulu.", "", None
+# Antarmuka Web Streamlit
+st.title("Pembaca Angka Odometer Otomatis")
+st.write("Pilih salah satu metode input di bawah ini: **Paste dari Clipboard** atau **Upload File**.")
 
-    # Gradio mengirim gambar dalam format RGB, konversi ke BGR untuk OpenCV
-    img_bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
-    processed_bgr = preprocess_odometer(img_bgr)
-    results = ocr.predict(processed_bgr)
-
-    raw_list = []
-    for res in results:
-        for text, score in zip(res.get('rec_texts', []), res.get('rec_scores', [])):
-            raw_list.append(f"{text} ({score:.2f})")
-
-    final_number = extract_target_odometer(results)
-    processed_rgb = cv2.cvtColor(processed_bgr, cv2.COLOR_BGR2RGB)
-    
-    return final_number, ", ".join(raw_list), processed_rgb
-
-# Membangun antarmuka Web
-with gr.Blocks(title="Odometer OCR Reader") as demo:
-    gr.Markdown("## Pembaca Angka Odometer Otomatis")
-    gr.Markdown("Unggah foto odometer, tarik gambar ke kotak di bawah, atau tekan **Ctrl+V (Paste)** langsung dari clipboard.")
-
-    with gr.Row():
-        with gr.Column():
-            # sources=["upload", "clipboard", "webcam"] mengaktifkan fitur paste langsung
-            input_img = gr.Image(
-                label="Input Foto Odometer (Upload / Paste Ctrl+V)",
-                sources=["upload", "clipboard", "webcam"],
-                type="numpy"
-            )
-            submit_btn = gr.Button("Baca Odometer", variant="primary")
-
-        with gr.Column():
-            output_angka = gr.Textbox(label="Hasil Angka Odometer", interactive=False)
-            output_raw = gr.Textbox(label="Deteksi Mentah & Skor Kepercayaan", interactive=False)
-            output_img = gr.Image(label="Hasil Preprocessing Kontras")
-
-    submit_btn.click(
-        fn=predict_odometer,
-        inputs=input_img,
-        outputs=[output_angka, output_raw, output_img]
+col1, col2 = st.columns(2)
+with col1:
+    paste_result = paste_image_button(
+        label="📋 Paste Gambar (Clipboard)",
+        background_color="#FF4B4B",
+        hover_background_color="#FF2B2B",
     )
+with col2:
+    uploaded_file = st.file_uploader("📁 Unggah Foto Odometer", type=["jpg", "jpeg", "png"])
 
-if __name__ == "__main__":
-    demo.launch()
+image_pil = None
+if paste_result.image_data is not None:
+    image_pil = paste_result.image_data
+elif uploaded_file is not None:
+    image_pil = Image.open(uploaded_file)
+
+if image_pil is not None:
+    img_rgb = np.array(image_pil.convert("RGB"))
+    img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
+
+    with st.spinner("Membaca angka odometer..."):
+        processed_bgr = preprocess_odometer(img_bgr)
+        results = ocr.predict(processed_bgr)
+        final_number = extract_target_odometer(results)
+
+    st.success(f"### Hasil Odometer: **{final_number}**")
+    
+    c1, c2 = st.columns(2)
+    with c1:
+        st.image(img_rgb, caption="Gambar Asli", use_container_width=True)
+    with c2:
+        st.image(cv2.cvtColor(processed_bgr, cv2.COLOR_BGR2RGB), caption="Hasil Preprocessing", use_container_width=True)
